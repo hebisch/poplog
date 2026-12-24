@@ -332,9 +332,13 @@ enddefine;
 
 define can_defer_opnd(opd, dis, acctype, upd);
     lvars opd, dis, upd;
-    if isreg(opd) and is_small_int(dis) and acctype == T_WORD then
+    if isreg(opd) and is_small_int(dis) then
         ;;; register becomes register indirect
-        {^opd ^dis};
+        if acctype == T_WORD then
+            {^opd ^dis};
+        else
+            {^opd ^dis ^acctype};
+        endif;
 /*
     elseif isreg(opd) and isreg(dis) and acctype == T_WORD then
         ;;; register becomes register indirect
@@ -481,9 +485,8 @@ define lconstant get_addressable_op(opd, tmp);
         return(get_literal_addr(opd1));
     elseif isstring(opd) then
         ;;; printf(opd, 'has string opd: %p\n');
-        load_literal(opd, tmp);
-        return('(' >< tmp >< ')');
-        ;;; return(get_literal_addr(opd));
+        asm_emit("lui", tmp, '%hi(' >< opd >< ')', 3);
+        return('%lo(' >< opd >< ')(' >< tmp >< ')');
     endif;
     mishap(opd, 1, 'Unhandled operand in get_addressable_op');
 enddefine;
@@ -492,13 +495,15 @@ define lconstant load_to_reg(opd, tmp);
     lvars opd, tmp, opd1, opcode, type, n, signed,
           unit, dir, base;
     returnif(isreg(opd))(opd);
+    returnif(opd == 0)("x0");
+       
     if isinteger(opd) or isbiginteger(opd) then
-        if -1024 <= opd and opd <= 1023 then
+        if -2048 <= opd and opd <= 2047 then
             asm_emit("li", tmp, '' >< opd, 3);
             return(tmp);
         elseif -2147481600 <= opd and opd < 2147481600 then
             opd && 16:FFF -> opd1;
-            if opd1 >= 16:7FF then
+            if opd1 > 16:7FF then
                 opd1 - 16:1000 -> opd1; 
             endif;
             ;;; Here assembler wants unsigned number
@@ -512,6 +517,11 @@ define lconstant load_to_reg(opd, tmp);
             load_literal(opd, tmp);
             return(tmp);
         endif;
+    endif;
+    if isref(opd) then
+        fast_cont(opd) -> opd;
+        asm_emit("la", tmp, opd, 3);
+        return(tmp);
     endif;
     get_autoindex(opd) -> (unit, dir, base);
     if base then
@@ -530,9 +540,10 @@ define lconstant load_to_reg(opd, tmp);
     "ld" -> opcode;
     if isvector(opd) and datalength(opd) == 3 then
         ;;; printf(opd, 'Typed operand %p\n');
-        f_subv(3, opd) && t_BASE_TYPE -> type;
+        f_subv(3, opd) -> type;
         ;;; printf(type, 'Base type: %p\n');
         if (type && tv_SIGNED) /== 0 then
+            type && t_BASE_TYPE -> type;
             if type == t_DOUBLE then "ld"
             elseif type == t_INT then "lw"
             elseif type == t_SHORT then "lh"
@@ -541,6 +552,7 @@ define lconstant load_to_reg(opd, tmp);
                 mishap(opd, 1, 'Unhandled operand type')
             endif
         else
+            type && t_BASE_TYPE -> type;
             if type == t_DOUBLE then "ld" 
             elseif type == t_INT then "lwu"
             elseif type == t_SHORT then "lhu"
@@ -595,7 +607,7 @@ define lconstant gen_transfer(opcode, target);
     lvars target, opcode;
     if isreg(target) then
         if opcode == "call" then "jalr" -> opcode; endif;
-        if opcode == "b" then "br" -> opcode; endif;
+        if opcode == "j" then "jr" -> opcode; endif;
     endif;
     asm_emit(opcode, target, 2);
 enddefine;
@@ -610,13 +622,13 @@ define lconstant testop =
         [LT     lt]
         [LEQ    le]
         [GT     gt]
-        [GEQ    geu]
+        [GEQ    ge]
         [ULT    ltu]
         [ULEQ   leu]
         [UGT    gtu]
         [UGEQ   geu]
-        [NEG    lt]
-        [POS    gt]
+        [NEG    lt] ;;; NEG really means negative
+        [POS    ge] ;;; POS really means nonnegative
     ]);
 enddefine;
 
@@ -676,9 +688,9 @@ enddefine;
 
 define lconstant gen_bfield(routine);
     lvars routine, (, size, offs, src, dst) = explode(m_instr);
-    gen_move(size, A0);
-    gen_move(offs, A1);
     gen_move(src, A2);
+    gen_move(offs, A1);
+    gen_move(size, A0);
     gen_transfer("call", symlabel(routine));
     gen_move(A0, dst);
 enddefine;
@@ -689,9 +701,9 @@ define M_MOVEsbit = gen_bfield(% "\^_sbfield" %) enddefine;
 define M_UPDbit();
     lvars (, size, offs, dst, src) = explode(m_instr);
     gen_move(src, -_USP);
-    gen_move(size, A0);
-    gen_move(offs, A1);
     gen_move(dst, A2);
+    gen_move(offs, A1);
+    gen_move(size, A0);
     gen_transfer("call", symlabel("\^_ubfield"));
 enddefine;
 
@@ -1003,7 +1015,7 @@ define M_ASH();
         asm_emit("sll", dreg, src2, src1, 4);
         asm_emit("j", '2f', 2);
         asm_emit("llabel", '1', 2);
-        asm_emit("neg", A5, A5, 3);
+        asm_emit("neg", A5, src1, 3);
         asm_emit("sra", dreg, src2, A5, 4);
         asm_emit("llabel", '2', 2);
     endif;
@@ -1084,14 +1096,14 @@ define M_CMPKEY();
     lvars (, key, src, test, lab) = explode(m_instr);
     ;;; test for a simple item first
     lvars tlab = if test == "EQ" then genlab() else lab endif;
-    load_to_reg(src, A5) -> src;
+    load_to_reg(src, LR) -> src;
     gen_test(src, 1, "NEQ", tlab);
     ;;; item is compound: get its key
     {% src, field_##("KEY").wof %} -> src;
     if isintegral(key) then
         ;;; testing flag(s) nonzero in K_FLAGS field:
         ;;; get key to register
-        gen_move(src, A5 ->> src);
+        gen_move(src, LR ->> src);
         ;;; test the flags
         gen_test(key, {% src, field_##("K_FLAGS").wof %}, negate_test(test), lab);
     else
@@ -1126,7 +1138,7 @@ define lconstant gen_switch(src, labs, else_case, sysint);
     lvars opd2;
     load_to_reg(ncases, A5) -> opd2;
     ;;; Load table start to ra
-    asm_emit("auipc", LR, '%hi(' >< table_start >< ')', 3);
+    asm_emit("lui", LR, '%hi(' >< table_start >< ')', 3);
     ;;; Check it's in range: an unsigned comparison takes care of both the
     ;;; too large and too small cases.
     asm_emit("bgt", sreg, opd2, '1f', 4);
@@ -1351,8 +1363,7 @@ define M_CREATE_SF();
     endif;
 
     ;;; Setup PB
-    asm_emit("lui", PB, '%hi(' >< current_pdr_label >< ')', 3);
-    asm_emit("addi", PB, '%lo(' >< current_pdr_label >< ')', 3);
+    asm_emit("la", PB, current_pdr_label, 3);
 
     ;;; Allocate stack frame and push the owner address
     if frame_size < 256 then
@@ -1452,7 +1463,7 @@ define M_CLOSURE();
 ;;;    printf(current_pdr_label, 'current_pdr_label = %p\n');
     lvars lab = current_pdr_label;
     ;;; Get closure address into A0
-    asm_emit("auipc", A0, '%hi(' >< lab >< ')', 3);
+    asm_emit("lui", A0, '%hi(' >< lab >< ')', 3);
     asm_emit("addi", A0, A0, '%lo(' >< lab >< ')', 4);
     if nfroz fi_> 16 then
         ;;; for more than 16 frozvals, call Exec_closure
@@ -1462,19 +1473,6 @@ define M_CLOSURE();
         ;;; push the frozvals
         lconstant frozval_offset = field_##("PD_CLOS_FROZVALS").wof;
         lvars i = 0;
-/*
-        while i + 4 < nfroz do
-            asm_emit("ldr", A4, '[r0, #' >< frozval_offset + i*4 >< ']', 3);
-            asm_emit("ldr", A3, '[r0, #' >< frozval_offset +
-                                            (i + 1)*4 >< ']', 3);
-            asm_emit("ldr", A2, '[r0, #' >< frozval_offset +
-                                             (i + 2)*4 >< ']', 3);
-            asm_emit("ldr", A1, '[r0, #' >< frozval_offset +
-                                             (i + 3)*4 >< ']', 3);
-            i + 4 -> i;
-            asm_emit("stmfd", 'r10!', '{r1-r4}', 3);
-        endwhile;
-*/
         for i from 0 to nfroz - 1 do
             asm_emit("ld", A1, (frozval_offset + i*8) >< '(a0)', 3);
             asm_emit("addi", USP, USP, -8, 4);

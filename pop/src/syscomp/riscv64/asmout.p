@@ -307,8 +307,9 @@ define asm_gen_poplink_code(outlabs, nfroz, jmplab);
     ;;; Jump to -jmplab-
     ;;; nextlab() -> l;
     ;;; asmf_printf(l, l0, '\tld a0, (%p - %p)(a2)\n');
+    asm_align_word();
     asmf_printf('\tauipc   a0, 0\n');
-    asmf_printf('\tld a0, 12(a0)\n');
+    asmf_printf('\tld a0, 8(a0)\n');
     asmf_pr('\tjr a0\n');
     ;;; asm_outlab(l);
     asm_align_word();
