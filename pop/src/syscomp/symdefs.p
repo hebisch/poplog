@@ -133,19 +133,21 @@ struct KEY_V
 
 #_IF DEF FRAME_LEN_16BIT
 deftype
-  stk_off_t = short;
-constant macro PD_FRAME_SPARE = [ short PD_FRAME_SPARE_S ; ] ;
+  stk_off_t = short,
+  regmask_t = int;
+constant macro PD_FRAME_SPARE = [] ;
 #_ELSE
 #_IF DEF FRAME_LEN_32BIT
 deftype
-  stk_off_t = int;
+  stk_off_t = int,
+  regmask_t = int;
 constant macro PD_FRAME_SPARE = [
-        short PD_FRAME_SPARE_S ;
         int PD_FRAME_SPARE_I;
 ] ;
 #_ELSE
 deftype
-  stk_off_t = byte;
+  stk_off_t = byte,
+  regmask_t = short;
 constant macro PD_FRAME_SPARE = [] ;
 #_ENDIF
 #_ENDIF
@@ -169,7 +171,7 @@ constant macro (
         PROCEDURE_COMMON_FIELDS
         byte    PD_FLAGS2,          ;;; second flags byte
                 PD_SPARE;           ;;; currently unused
-        short   PD_REGMASK;         ;;; mask for register locals
+        regmask_t   PD_REGMASK;         ;;; mask for register locals
                 PD_FRAME_SPARE
         stk_off_t   PD_FRAME_LEN,       ;;; total size of stack frame in words
                 PD_GC_OFFSET_LEN,   ;;; word index from frame pointer to lowest addr lword for gc scan

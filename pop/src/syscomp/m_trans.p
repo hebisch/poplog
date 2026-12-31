@@ -2180,16 +2180,16 @@ define lconstant gen_procedure( all_dlocals,
                 0,                          ;;; PD_SPARE (currently unused)
                 2);
 
-    asm_outshort(reg_spec, 1);              ;;; PD_REGMASK
 #_IF DEF FRAME_LEN_16BIT
-        asm_outshort(0, 1);
+        asm_outint(reg_spec, 1);            ;;; PD_REGMASK
         asm_outshort
 #_ELSE
 #_IF DEF FRAME_LEN_32BIT
-        asm_outshort(0, 1);
+        asm_outint(reg_spec, 1);            ;;; PD_REGMASK
         asm_outint(0, 1);
         asm_outint
 #_ELSE
+        asm_outshort(reg_spec, 1);              ;;; PD_REGMASK
         asm_outbyte
 #_ENDIF
 #_ENDIF
